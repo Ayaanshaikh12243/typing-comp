@@ -8,82 +8,100 @@ const logger = require('./config/logger');
 const requestLogger = require('./middleware/requestLogger');
 
 dotenv.config();
-
 require('./config/database');
 
 const app = express();
 
+// 🔐 IMPORT AUTH + RBAC
+const auth = require('./middleware/auth');
+const roleMiddleware = require('./middleware/roleMiddleware');
 
-// Security headers (including CSP) via Helmet
+// ================= SECURITY =================
+
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
-        // Fallback for any resource type not explicitly listed
         defaultSrc: ["'self'"],
-
-        // Allow scripts from our own origin + specific CDNs we use
         scriptSrc: [
           "'self'",
-          "https://cdn.socket.io",    // Socket.IO client CDN
-          "https://cdn.sheetjs.com",  // SheetJS (xlsx) CDN
-          "https://cdnjs.cloudflare.com", // html2pdf and other libs from cdnjs
-          "https://cdn.jsdelivr.net", // Chart.js CDN
+          "https://cdn.socket.io",
+          "https://cdn.sheetjs.com",
+          "https://cdnjs.cloudflare.com",
+          "https://cdn.jsdelivr.net",
         ],
-
-        // Allow XHR / fetch / WebSocket connections to our backend
         connectSrc: [
           "'self'",
-          "ws://localhost:3000",      // Socket.IO / WS endpoint in dev
-          "http://localhost:3000",    // REST API endpoint in dev
-          "https://cdn.socket.io", // allow Socket.IO source map / any XHR from this CDN
+          "ws://localhost:3000",
+          "http://localhost:3000",
+          "https://cdn.socket.io",
         ],
-
-        // Allow images from same origin and inline data URLs (e.g. base64)
         imgSrc: ["'self'", "data:"],
-
-        // Allow styles from same origin and inline styles (for convenience in this app)
         styleSrc: ["'self'", "'unsafe-inline'"],
-
-        // Block inline JS attributes like onclick="" for better XSS protection
         scriptSrcAttr: ["'none'"],
       },
     },
-  }),
+  })
 );
 
-
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
-  standardHeaders: true, // Return rate limit info in the `RateLimit-*` headers
-  legacyHeaders: false, // Disable the `X-RateLimit-*` headers
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
 });
 
 app.use(limiter);
 
-// API Documentation
+// ================= DOCS =================
+
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
-// Middleware
+// ================= MIDDLEWARE =================
+
 app.use(cors());
 app.use(express.json());
 app.use(requestLogger);
 
 logger.info('✓ Express app initialized');
 
-// Routes
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/export', require('./routes/export'));
-app.use('/api/analytics', require('./routes/analytics'));
-app.use('/api', require('./routes/competition'));
+// ================= ROUTES =================
 
-// Static files
+// 🔓 PUBLIC AUTH ROUTES
+app.use('/api/auth', require('./routes/auth'));
+
+// 🔐 EXPORT → organizer + admin
+app.use(
+  '/api/export',
+  auth,
+  roleMiddleware('organizer', 'admin'),
+  require('./routes/export')
+);
+
+// 🔐 ANALYTICS → admin only
+app.use(
+  '/api/analytics',
+  auth,
+  roleMiddleware('admin'),
+  require('./routes/analytics')
+);
+
+// 🔐 COMPETITION → user + organizer + admin
+app.use(
+  '/api',
+  auth,
+  roleMiddleware('user', 'organizer', 'admin'),
+  require('./routes/competition')
+);
+
+// ================= STATIC FILES =================
+
 app.use(express.static(path.join(__dirname, './public')));
 
-// Fallback route
+// ================= PAGES =================
+
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, './public/participant.html'));
 });
