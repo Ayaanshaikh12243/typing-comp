@@ -4,6 +4,7 @@ const path = require('path');
 const dotenv = require('dotenv');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const cookieParser = require('cookie-parser'); // ✅ ADDED
 const logger = require('./config/logger');
 const requestLogger = require('./middleware/requestLogger');
 
@@ -18,6 +19,7 @@ const roleMiddleware = require('./middleware/roleMiddleware');
 
 // ================= SECURITY =================
 
+// ✅ Helmet already present – good practice
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -44,6 +46,8 @@ app.use(
   })
 );
 
+// ================= RATE LIMITING =================
+
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 100,
@@ -61,21 +65,35 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // ================= MIDDLEWARE =================
 
-app.use(cors());
+// ✅ CORS FIX (COOKIE SUPPORT ENABLED)
+app.use(
+  cors({
+    origin: "http://localhost:3000", // frontend origin
+    credentials: true,              // ✅ REQUIRED for HTTP-only cookies
+  })
+);
+
+// ✅ JSON parsing
 app.use(express.json());
+
+// ✅ COOKIE PARSER (JWT now read from cookies)
+app.use(cookieParser());
+
+// ✅ Request logger
 app.use(requestLogger);
 
-logger.info('✓ Express app initialized');
+logger.info('✓ Express app initialized with secure cookie-based auth');
 
 // ================= ROUTES =================
 
 // 🔓 PUBLIC AUTH ROUTES
+// JWT is now sent via HTTP-only cookies (not localStorage)
 app.use('/api/auth', require('./routes/auth'));
 
 // 🔐 EXPORT → organizer + admin
 app.use(
   '/api/export',
-  auth,
+  auth, // ✅ reads token from cookies now
   roleMiddleware('organizer', 'admin'),
   require('./routes/export')
 );

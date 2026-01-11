@@ -34,14 +34,8 @@ const validateRegistration = [
 ];
 
 const validateLogin = [
-  body('email')
-    .isEmail()
-    .normalizeEmail()
-    .withMessage('Please provide a valid email address'),
-
-  body('password')
-    .notEmpty()
-    .withMessage('Password is required'),
+  body('email').isEmail().normalizeEmail(),
+  body('password').notEmpty(),
 ];
 
 const handleValidationErrors = (req, res, next) => {
@@ -56,18 +50,18 @@ const handleValidationErrors = (req, res, next) => {
 };
 
 /* ===========================
-   JWT TOKEN GENERATOR (RBAC READY)
+   JWT TOKEN GENERATOR
 =========================== */
 
 const generateToken = (organizer) => {
   return jwt.sign(
     {
       id: organizer._id,
-      role: 'organizer', // 👈 RBAC FOUNDATION
+      role: 'organizer',
       email: organizer.email,
     },
     process.env.JWT_SECRET || 'fallback_secret_key_change_in_production',
-    { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+    { expiresIn: '24h' }
   );
 };
 
@@ -88,27 +82,34 @@ router.post(
       });
 
       if (existingOrganizer) {
-        return res.status(400).json({
-          error: 'Email already registered',
-        });
+        return res.status(400).json({ error: 'Email already registered' });
       }
 
       const organizer = new Organizer({
         name: name.trim(),
         email: email.toLowerCase(),
         password,
-        role: 'organizer', // 👈 RBAC ROLE STORED
+        role: 'organizer',
       });
 
       await organizer.save();
 
       const token = generateToken(organizer);
 
+      // ✅ STORE JWT IN HTTP-ONLY COOKIE (SECURE)
+      res.cookie('token', token, {
+        httpOnly: true,                   // ❌ JS access blocked
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',               // ✅ CSRF protection
+        maxAge: 24 * 60 * 60 * 1000,       // 1 day
+      });
+
       logger.info(`✓ New organizer registered: ${email}`);
 
+      // ❌ token removed from response
       res.status(201).json({
         success: true,
-        token,
+        message: 'Registration successful',
         organizer: {
           id: organizer._id,
           name: organizer.name,
@@ -118,9 +119,7 @@ router.post(
       });
     } catch (error) {
       logger.error('Registration error:', error);
-      res.status(500).json({
-        error: 'Registration failed',
-      });
+      res.status(500).json({ error: 'Registration failed' });
     }
   }
 );
@@ -142,16 +141,12 @@ router.post(
       }).select('+password');
 
       if (!organizer) {
-        return res.status(401).json({
-          error: 'Invalid email or password',
-        });
+        return res.status(401).json({ error: 'Invalid email or password' });
       }
 
       const isPasswordValid = await organizer.comparePassword(password);
       if (!isPasswordValid) {
-        return res.status(401).json({
-          error: 'Invalid email or password',
-        });
+        return res.status(401).json({ error: 'Invalid email or password' });
       }
 
       organizer.lastLogin = new Date();
@@ -159,11 +154,20 @@ router.post(
 
       const token = generateToken(organizer);
 
+      // ✅ SECURE COOKIE SET
+      res.cookie('token', token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 24 * 60 * 60 * 1000,
+      });
+
       logger.info(`✓ Organizer logged in: ${email}`);
 
+      // ❌ token NOT returned anymore
       res.json({
         success: true,
-        token,
+        message: 'Login successful',
         organizer: {
           id: organizer._id,
           name: organizer.name,
@@ -173,15 +177,27 @@ router.post(
       });
     } catch (error) {
       logger.error('Login error:', error);
-      res.status(500).json({
-        error: 'Login failed',
-      });
+      res.status(500).json({ error: 'Login failed' });
     }
   }
 );
 
 /* ===========================
-   GET CURRENT ORGANIZER (PROTECTED)
+   LOGOUT ORGANIZER
+=========================== */
+
+router.post('/logout', auth, (req, res) => {
+  res.clearCookie('token', {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+  });
+
+  res.json({ success: true, message: 'Logged out successfully' });
+});
+
+/* ===========================
+   GET CURRENT ORGANIZER
 =========================== */
 
 router.get('/me', auth, async (req, res) => {
@@ -189,9 +205,7 @@ router.get('/me', auth, async (req, res) => {
     const organizer = await Organizer.findById(req.user.id);
 
     if (!organizer) {
-      return res.status(404).json({
-        error: 'Organizer not found',
-      });
+      return res.status(404).json({ error: 'Organizer not found' });
     }
 
     res.json({
@@ -207,9 +221,7 @@ router.get('/me', auth, async (req, res) => {
     });
   } catch (error) {
     logger.error('Profile fetch error:', error);
-    res.status(500).json({
-      error: 'Failed to fetch organizer info',
-    });
+    res.status(500).json({ error: 'Failed to fetch organizer info' });
   }
 });
 
